@@ -1,5 +1,8 @@
 # ng_mss_rewrite - Netgraph TCP MSS Rewriting Module
 
+[![Build and Test](https://github.com/kazubu/ng_mss_rewrite/actions/workflows/build.yml/badge.svg)](https://github.com/kazubu/ng_mss_rewrite/actions/workflows/build.yml)
+[![Latest Release](https://img.shields.io/github/v/release/kazubu/ng_mss_rewrite)](https://github.com/kazubu/ng_mss_rewrite/releases/latest)
+
 FreeBSD netgraph node for rewriting TCP MSS (Maximum Segment Size) option in SYN packets.
 
 ## Features
@@ -46,8 +49,34 @@ This is a known limitation. Most IPv6 TCP SYN packets do not use extension heade
 ## Requirements
 
 - FreeBSD 14.x or later
-- Kernel sources installed
+- Kernel sources installed (not required when using prebuilt modules)
 - Root privileges
+
+## Prebuilt Modules (Releases)
+
+Prebuilt kernel modules are available on the [Releases page](https://github.com/kazubu/ng_mss_rewrite/releases).
+
+Each release contains one module per supported FreeBSD version (amd64 only), named:
+
+```
+ng_mss_rewrite-<FreeBSD version>-amd64.ko
+```
+
+Example: `ng_mss_rewrite-14.3-amd64.ko` for FreeBSD 14.3.
+
+**Important:** Kernel modules are built against a specific FreeBSD release. Download the module matching your FreeBSD version (`freebsd-version -k`) — loading a module built for a different release may fail or panic the system.
+
+```bash
+# Example: download and load on FreeBSD 14.3
+fetch https://github.com/kazubu/ng_mss_rewrite/releases/latest/download/ng_mss_rewrite-14.3-amd64.ko
+sudo kldload ./ng_mss_rewrite-14.3-amd64.ko
+```
+
+## Continuous Integration
+
+Every push and pull request is built and tested on all supported FreeBSD versions (14.2 through 15.1, amd64) using [vmactions/freebsd-vm](https://github.com/marketplace/actions/freebsd-vm), which runs a real FreeBSD VM on GitHub Actions. The test suites load the module into the VM kernel and verify packet processing via the netgraph test topology.
+
+Pushing a `v*` tag (e.g. `v0.1.0`) triggers the same build/test matrix and, on success, automatically creates a GitHub Release with the prebuilt `.ko` files for all versions.
 
 ## Building
 
