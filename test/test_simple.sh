@@ -26,17 +26,13 @@ cleanup() {
         kill $BUILDER_PID 2>/dev/null || true
         wait $BUILDER_PID 2>/dev/null || true
     fi
-    ngctl shutdown mss_bench_source: 2>/dev/null || true
-    ngctl shutdown mss_bench_mss: 2>/dev/null || true
-    ngctl shutdown mss_bench_hole: 2>/dev/null || true
+    ngctl shutdown mss_rewrite: 2>/dev/null || true
 }
 trap cleanup EXIT INT TERM
 
 echo "Cleaning up leftovers..."
 pkill -f ng_builder_generic 2>/dev/null
-ngctl shutdown mss_bench_source: 2>/dev/null
-ngctl shutdown mss_bench_mss: 2>/dev/null
-ngctl shutdown mss_bench_hole: 2>/dev/null
+ngctl shutdown mss_rewrite: 2>/dev/null
 
 # Force reload module to test latest binary
 echo "Reloading ng_mss_rewrite module..."
@@ -86,30 +82,30 @@ if [ ! -f ./ng_builder_generic ]; then
 fi
 
 echo "Starting ng_builder_generic..."
-./ng_builder_generic mss_bench > /tmp/ng_builder_mss_bench.log 2>&1 &
+./ng_builder_generic simple > /tmp/ng_builder_simple.log 2>&1 &
 BUILDER_PID=$!
 
 # Wait for topology nodes instead of a fixed sleep
-if ! wait_for_nodes 5 mss_bench_source: mss_bench_mss: mss_bench_hole:; then
-    echo "ERROR: Timeout waiting for mss_bench topology nodes"
-    cat /tmp/ng_builder_mss_bench.log
+if ! wait_for_nodes 5 mss_rewrite:; then
+    echo "ERROR: Timeout waiting for mss_rewrite node"
+    cat /tmp/ng_builder_simple.log
     exit 1
 fi
 
 echo ""
 echo "Listing nodes:"
-ngctl list | grep mss_bench
+ngctl list | grep mss_rewrite
 
 echo ""
-echo "Showing mss_bench_mss topology:"
-ngctl show mss_bench_mss:
+echo "Showing mss_rewrite topology:"
+ngctl show mss_rewrite:
 
 echo ""
 echo "Testing setmss command:"
 # Retry a few times: ngctl can transiently fail right after node creation
 SETMSS_OK=0
 for i in 1 2 3 4 5; do
-    if ngctl msg mss_bench_mss: setmss "{ mss_ipv4=1400 mss_ipv6=1380 }"; then
+    if ngctl msg mss_rewrite: setmss "{ mss_ipv4=1400 mss_ipv6=1380 }"; then
         SETMSS_OK=1
         break
     fi
@@ -120,7 +116,7 @@ if [ $SETMSS_OK -eq 1 ]; then
     echo "SUCCESS: setmss command worked!"
     echo ""
     echo "Getting MSS values:"
-    ngctl msg mss_bench_mss: getmss || FAILED=1
+    ngctl msg mss_rewrite: getmss || FAILED=1
 else
     echo "FAILED: setmss command failed"
     FAILED=1
