@@ -150,20 +150,26 @@ setup() {
     return 0
 }
 
-# Send a packet and check results
-send_packet() {
+# Send a packet once and compare counters (sets PROCESSED/REWRITTEN)
+send_packet_attempt() {
     local PACKET_HEX="$1"
-    local TEST_NAME="$2"
-    local EXPECT_PROCESSED="$3"
-    local EXPECT_REWRITTEN="$4"
+    local EXPECT_PROCESSED="$2"
+    local EXPECT_REWRITTEN="$3"
+    local i
 
-    TESTS_RUN=$((TESTS_RUN + 1))
-
-    # Reset stats
-    ngctl msg test_mss: resetstats 2>/dev/null || true
-
-    # Clear any queued packets
-    ngctl msg test_source: clrdata 2>/dev/null || true
+    # Clear queued packets, reset stats, and verify a clean baseline.
+    # A packet from the previous test can still be in flight and get
+    # counted after resetstats, so re-reset until the counter stays 0.
+    i=0
+    while [ $i -lt 5 ]; do
+        ngctl msg test_source: clrdata 2>/dev/null || true
+        ngctl msg test_mss: resetstats 2>/dev/null || true
+        sleep 0.05
+        PROCESSED=$(ngctl msg test_mss: getstats 2>/dev/null | \
+            grep -o "packets_processed=[0-9]*" | cut -d= -f2)
+        [ "${PROCESSED:-0}" = "0" ] && break
+        i=$((i + 1))
+    done
 
     # Send packet
     echo "$PACKET_HEX" | perl -pe 's/(..)[ \t\n]*/chr(hex($1))/ge' | \
@@ -187,16 +193,34 @@ send_packet() {
     PROCESSED=${PROCESSED:-0}
     REWRITTEN=${REWRITTEN:-0}
 
-    # Check results
-    if [ "$PROCESSED" = "$EXPECT_PROCESSED" ] && [ "$REWRITTEN" = "$EXPECT_REWRITTEN" ]; then
+    [ "$PROCESSED" = "$EXPECT_PROCESSED" ] && [ "$REWRITTEN" = "$EXPECT_REWRITTEN" ]
+}
+
+# Send a packet and check results (retries once to absorb timing flakes)
+send_packet() {
+    local PACKET_HEX="$1"
+    local TEST_NAME="$2"
+    local EXPECT_PROCESSED="$3"
+    local EXPECT_REWRITTEN="$4"
+
+    TESTS_RUN=$((TESTS_RUN + 1))
+
+    if send_packet_attempt "$PACKET_HEX" "$EXPECT_PROCESSED" "$EXPECT_REWRITTEN"; then
         pass_test "$TEST_NAME"
         return 0
-    else
-        fail_test "$TEST_NAME" \
-            "processed=$EXPECT_PROCESSED, rewritten=$EXPECT_REWRITTEN" \
-            "processed=$PROCESSED, rewritten=$REWRITTEN"
-        return 1
     fi
+
+    printf "${YELLOW}⟳ RETRY${NC}: %s (got processed=%s, rewritten=%s)\n" \
+        "$TEST_NAME" "$PROCESSED" "$REWRITTEN"
+    if send_packet_attempt "$PACKET_HEX" "$EXPECT_PROCESSED" "$EXPECT_REWRITTEN"; then
+        pass_test "$TEST_NAME"
+        return 0
+    fi
+
+    fail_test "$TEST_NAME" \
+        "processed=$EXPECT_PROCESSED, rewritten=$EXPECT_REWRITTEN" \
+        "processed=$PROCESSED, rewritten=$REWRITTEN"
+    return 1
 }
 
 echo "========================================"

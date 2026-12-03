@@ -6,13 +6,37 @@ if [ "$(id -u)" != "0" ]; then
     exit 1
 fi
 
-echo "Cleaning up..."
-pkill -f ng_builder
-sleep 2
+# Determine script directory and change to it
+SCRIPT_DIR=$(dirname "$(readlink -f "$0")")
+cd "$SCRIPT_DIR" || {
+    echo "ERROR: Failed to change to script directory: $SCRIPT_DIR"
+    exit 1
+}
+
+# Source test helper functions
+. "${SCRIPT_DIR}/test_helpers.sh"
+
+FAILED=0
+BUILDER_PID=""
+
+cleanup() {
+    echo ""
+    echo "Cleaning up..."
+    if [ -n "$BUILDER_PID" ]; then
+        kill $BUILDER_PID 2>/dev/null || true
+        wait $BUILDER_PID 2>/dev/null || true
+    fi
+    ngctl shutdown mss_bench_source: 2>/dev/null || true
+    ngctl shutdown mss_bench_mss: 2>/dev/null || true
+    ngctl shutdown mss_bench_hole: 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
+
+echo "Cleaning up leftovers..."
+pkill -f ng_builder_generic 2>/dev/null
 ngctl shutdown mss_bench_source: 2>/dev/null
 ngctl shutdown mss_bench_mss: 2>/dev/null
 ngctl shutdown mss_bench_hole: 2>/dev/null
-sleep 1
 
 # Force reload module to test latest binary
 echo "Reloading ng_mss_rewrite module..."
@@ -22,19 +46,13 @@ if kldstat | grep -q ng_mss_rewrite; then
         echo "ERROR: Failed to unload ng_mss_rewrite (may be in use)"
         exit 1
     }
-    sleep 1
+    wait_for_module_unload ng_mss_rewrite 2 || true
 fi
 
 echo "Loading ng_mss_rewrite module..."
 if [ -f "../ng_mss_rewrite.ko" ]; then
     echo "Loading local module: ../ng_mss_rewrite.ko"
     kldload ../ng_mss_rewrite.ko || {
-        echo "ERROR: Failed to load ng_mss_rewrite.ko"
-        exit 1
-    }
-elif [ -f "./ng_mss_rewrite.ko" ]; then
-    echo "Loading local module: ./ng_mss_rewrite.ko"
-    kldload ./ng_mss_rewrite.ko || {
         echo "ERROR: Failed to load ng_mss_rewrite.ko"
         exit 1
     }
@@ -54,9 +72,29 @@ fi
 
 echo "Module loaded successfully"
 
-echo "Starting ng_builder..."
-./test/ng_builder &
-sleep 3
+# Ensure dependencies are loaded
+kldload ng_source 2>/dev/null || true
+kldload ng_hole 2>/dev/null || true
+
+# Build ng_builder_generic if needed
+if [ ! -f ./ng_builder_generic ]; then
+    echo "Building ng_builder_generic..."
+    make ng_builder_generic || {
+        echo "ERROR: Failed to build ng_builder_generic"
+        exit 1
+    }
+fi
+
+echo "Starting ng_builder_generic..."
+./ng_builder_generic mss_bench > /tmp/ng_builder_mss_bench.log 2>&1 &
+BUILDER_PID=$!
+
+# Wait for topology nodes instead of a fixed sleep
+if ! wait_for_nodes 5 mss_bench_source: mss_bench_mss: mss_bench_hole:; then
+    echo "ERROR: Timeout waiting for mss_bench topology nodes"
+    cat /tmp/ng_builder_mss_bench.log
+    exit 1
+fi
 
 echo ""
 echo "Listing nodes:"
@@ -68,20 +106,25 @@ ngctl show mss_bench_mss:
 
 echo ""
 echo "Testing setmss command:"
-ngctl msg mss_bench_mss: setmss "{ mss_ipv4=1400 mss_ipv6=1380 }"
+# Retry a few times: ngctl can transiently fail right after node creation
+SETMSS_OK=0
+for i in 1 2 3 4 5; do
+    if ngctl msg mss_bench_mss: setmss "{ mss_ipv4=1400 mss_ipv6=1380 }"; then
+        SETMSS_OK=1
+        break
+    fi
+    sleep 0.2
+done
 
-if [ $? -eq 0 ]; then
+if [ $SETMSS_OK -eq 1 ]; then
     echo "SUCCESS: setmss command worked!"
     echo ""
     echo "Getting MSS values:"
-    ngctl msg mss_bench_mss: getmss
+    ngctl msg mss_bench_mss: getmss || FAILED=1
 else
     echo "FAILED: setmss command failed"
+    FAILED=1
 fi
 
-echo ""
-echo "Cleaning up..."
-pkill -f ng_builder
-sleep 1
-
 echo "Done"
+exit $FAILED
