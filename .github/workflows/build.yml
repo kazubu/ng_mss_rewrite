@@ -1,0 +1,83 @@
+name: Build and Test
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-test:
+    name: FreeBSD ${{ matrix.release }} (amd64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        # All vmactions/freebsd-vm images >= 14.2 (x86_64 only)
+        release: ['14.2', '14.3', '14.4', '14.5', '15.0', '15.1']
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and test on FreeBSD ${{ matrix.release }}
+        uses: vmactions/freebsd-vm@v1
+        with:
+          release: ${{ matrix.release }}
+          usesh: true
+          prepare: |
+            set -e
+            # Kernel sources are required by bsd.kmod.mk
+            rel=$(uname -r | sed -E 's/-p[0-9]+$//')
+            fetch -o /tmp/src.txz "https://download.freebsd.org/releases/amd64/${rel}/src.txz" || \
+            fetch -o /tmp/src.txz "https://ftp-archive.freebsd.org/pub/FreeBSD-Archive/old-releases/amd64/${rel}/src.txz"
+            tar -C / -xf /tmp/src.txz
+            rm /tmp/src.txz
+          run: |
+            set -e
+            uname -a
+
+            # --- Release build (standard, stats enabled) ---
+            make clean
+            make
+            mkdir -p dist
+            cp ng_mss_rewrite.ko "dist/ng_mss_rewrite-${{ matrix.release }}-amd64.ko"
+
+            # --- Debug build for tests ---
+            make clean
+            make DEBUG_STATS=1
+
+            # --- Build test infrastructure ---
+            make -C test all
+
+            # --- Run test suites (VM runs as root) ---
+            sh ./test/test_simple.sh
+            sh ./test/test_cases.sh
+            sh ./test/test_mbuf_shape.sh
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ng_mss_rewrite-${{ matrix.release }}-amd64
+          path: dist/ng_mss_rewrite-${{ matrix.release }}-amd64.ko
+          if-no-files-found: error
+
+  release:
+    name: Upload to GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create release and upload assets
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.ko
+          generate_release_notes: true
