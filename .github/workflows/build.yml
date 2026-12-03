@@ -30,10 +30,12 @@ jobs:
           usesh: true
           prepare: |
             set -e
+            # perl is required by test scripts (packet hex generation)
+            pkg install -y perl5
             # Kernel sources are required by bsd.kmod.mk
             rel=$(uname -r | sed -E 's/-p[0-9]+$//')
             fetch -o /tmp/src.txz "https://download.freebsd.org/releases/amd64/${rel}/src.txz" || \
-            fetch -o /tmp/src.txz "https://ftp-archive.freebsd.org/pub/FreeBSD-Archive/old-releases/amd64/${rel}/src.txz"
+            fetch -o /tmp/src.txz "https://archive.freebsd.org/old-releases/amd64/${rel}/src.txz"
             tar -C / -xf /tmp/src.txz
             rm /tmp/src.txz
           run: |
